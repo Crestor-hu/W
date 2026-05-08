@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SHAP Interactive Predictor - Hip Labral Injury Risk (Simplified Model)</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+            background: linear-gradient(135deg, #f5f7fa 0%, #e9edf2 100%);
+            margin: 0; padding: 20px; color: #1e2a3a;
+        }
+        .container {
+            max-width: 1300px; margin: 0 auto; background: white;
+            border-radius: 32px; box-shadow: 0 20px 40px rgba(0,0,0,0.1);
+            overflow: hidden; padding: 24px 32px 32px 32px;
+        }
+        h1 { font-size: 1.8rem; font-weight: 600; margin: 0 0 8px 0;
+             background: linear-gradient(120deg, #1e3c72, #2b4c7c);
+             -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .subtitle { color: #4a627a; border-left: 4px solid #2c7da0; padding-left: 16px;
+                    margin: 16px 0 24px 0; font-size: 0.95rem; }
+        .flex-row { display: flex; flex-wrap: wrap; gap: 24px; }
+        .input-panel { flex: 1.2; min-width: 280px; background: #f8fafc; border-radius: 24px;
+                      padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); }
+        .result-panel { flex: 1; min-width: 280px; background: #ffffff; border-radius: 24px;
+                       padding: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; }
+        .input-group { margin-bottom: 20px; }
+        label { display: block; font-weight: 600; margin-bottom: 8px; color: #0f2b3d; }
+        input, select { width: 100%; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 16px;
+                       font-size: 0.9rem; background: white; }
+        button { background: #2c7da0; color: white; border: none; padding: 12px 20px;
+                border-radius: 40px; font-size: 1rem; font-weight: bold; width: 100%;
+                cursor: pointer; margin-top: 8px; }
+        button:hover { background: #1f5e7a; transform: translateY(-2px); }
+        .prob-card { background: #eef2ff; padding: 16px; border-radius: 24px; text-align: center; margin: 20px 0; }
+        .prob-value { font-size: 2.4rem; font-weight: 800; color: #1e4a6b; }
+        .risk-badge { display: inline-block; padding: 6px 14px; border-radius: 40px; font-size: 0.8rem; font-weight: bold; margin-top: 12px; }
+        .high-risk { background: #fee2e2; color: #b91c1c; }
+        .medium-risk { background: #fff3e0; color: #b45309; }
+        .low-risk { background: #e0f2e9; color: #166534; }
+        canvas { max-height: 300px; width: 100%; margin-top: 20px; }
+        .footer-note { font-size: 0.7rem; text-align: center; color: #5e7180; border-top: 1px solid #e2e8f0; padding-top: 20px; margin-top: 24px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>🔬 Hip Labral Injury Risk Predictor</h1>
+    <div class="subtitle">Logistic regression model based on 6 core variables | Real-time SHAP feature contribution analysis</div>
+    <div class="flex-row">
+        <div class="input-panel">
+            <h3 style="margin-top:0;">📝 Input Clinical/Imaging Variables</h3>
+            <div id="inputs-container"></div>
+            <button id="predict-btn">🚀 Predict Risk & Compute SHAP</button>
+        </div>
+        <div class="result-panel">
+            <h3 style="margin-top:0;">📊 Prediction Results & SHAP Explanation</h3>
+            <div id="prob-result" class="prob-card">
+                <div>Predicted Probability of Injury</div>
+                <div class="prob-value">--</div>
+                <div id="risk-badge" class="risk-badge"></div>
+            </div>
+            <div>⚖️ Feature Contributions (SHAP values) - Positive → Increased risk</div>
+            <canvas id="shapChart" width="400" height="300"></canvas>
+            <div id="shap-details" style="font-size:0.75rem; margin-top:12px; color:#3b5c7a;"></div>
+        </div>
+    </div>
+    <div class="footer-note">
+        Model based on logistic regression. SHAP contribution = coefficient × (input value - training set mean). Blue bars indicate risk reduction, red bars indicate risk increase.<br>
+        Risk stratification: Low risk &lt; 30%, Medium risk 30%–53.48%, High risk ≥ 53.48% (optimal threshold = 0.5348).
+    </div>
+</div>
+<script>
+    const modelData = {"intercept": 16.91236847797899, "cont_vars": ["LCEA", "Labral_thickness", "Labral_tri_height"], "cont_means": {"LCEA": 28.847101449275364, "Labral_thickness": 3.88231884057971, "Labral_tri_height": 4.907246376811594}, "cont_coefs": {"LCEA": -0.8130674249061935, "Labral_thickness": 2.1939962748258193, "Labral_tri_height": -0.39575937807864975}, "cat_vars": ["Degree_PA_intensity", "PA_intensity", "PA_type"], "cat_mappings": {"Degree_PA_intensity": {"levels": ["High", "Low"], "ref": "High", "dummies": {"Low": "Degree_PA_intensity_Low"}}, "PA_intensity": {"levels": ["Light", "Moderate", "Severe"], "ref": "Light", "dummies": {"Moderate": "PA_intensity_Moderate", "Severe": "PA_intensity_Severe"}}, "PA_type": {"levels": ["Housework", "Other", "Physical exercise"], "ref": "Housework", "dummies": {"Other": "PA_type_Other", "Physical exercise": "PA_type_Physical exercise"}}}, "dummy_means": {"LCEA": 28.847101449275364, "Labral_thickness": 3.88231884057971, "Labral_tri_height": 4.907246376811594, "Degree_PA_intensity_Low": 0.427536231884058, "PA_intensity_Moderate": 0.14130434782608695, "PA_intensity_Severe": 0.6014492753623188, "PA_type_Other": 0.23550724637681159, "PA_type_Physical exercise": 0.4782608695652174}, "dummy_coefs": {"Degree_PA_intensity_Low": -1.943586095641922, "PA_intensity_Moderate": 0.7383446572684215, "PA_intensity_Severe": 2.4268582117794764, "PA_type_Other": -0.6213932840693573, "PA_type_Physical exercise": 1.6380919048299074}, "display_names": {"LCEA": "LCEA (°)", "Labral_thickness": "LT (mm)", "Labral_tri_height": "LW (mm)", "Degree_PA_intensity": "Degree of PA intensity", "PA_intensity": "PA intensity", "PA_type": "PA type"}};
+    const exampleVals = {"LCEA": 28.0, "Labral_thickness": 3.5, "Labral_tri_height": 4.5, "Degree_PA_intensity": "High", "PA_intensity": "Moderate", "PA_type": "Housework"};
+
+    function buildForm() {
+        const container = document.getElementById('inputs-container');
+        container.innerHTML = '';
+        for (const v of modelData.cont_vars) {
+            const disp = modelData.display_names[v] || v;
+            const exampleVal = (exampleVals[v] !== undefined) ? exampleVals[v] : '';
+            const group = document.createElement('div');
+            group.className = 'input-group';
+            group.innerHTML = `
+                <label>${disp}</label>
+                <input type="number" step="any" id="${v}" value="${exampleVal}">
+            `;
+            container.appendChild(group);
+        }
+        for (const cat of modelData.cat_vars) {
+            const disp = modelData.display_names[cat] || cat;
+            const mapping = modelData.cat_mappings[cat];
+            const levels = mapping.levels;
+            const group = document.createElement('div');
+            group.className = 'input-group';
+            let options = '';
+            for (const lev of levels) {
+                let selected = (exampleVals[cat] && exampleVals[cat] === lev) ? 'selected' : '';
+                options += `<option value="${lev}" ${selected}>${lev}</option>`;
+            }
+            group.innerHTML = `
+                <label>${disp}</label>
+                <select id="${cat}">${options}</select>
+            `;
+            container.appendChild(group);
+        }
+    }
+
+    function computeContributions() {
+        let linear = modelData.intercept;
+        const contVals = {};
+        for (const v of modelData.cont_vars) {
+            const inputEl = document.getElementById(v);
+            let x = parseFloat(inputEl?.value);
+            if (isNaN(x)) x = modelData.cont_means[v];
+            contVals[v] = x;
+            const coef = modelData.cont_coefs[v] || 0;
+            linear += coef * x;
+        }
+        const catContribs = {};
+        for (const cat of modelData.cat_vars) {
+            const selectEl = document.getElementById(cat);
+            const selected = selectEl?.value;
+            const mapping = modelData.cat_mappings[cat];
+            let totalCatContrib = 0;
+            for (const [level, dummyName] of Object.entries(mapping.dummies)) {
+                let dummyVal = (level === selected) ? 1 : 0;
+                const coef = modelData.dummy_coefs[dummyName] || 0;
+                linear += coef * dummyVal;
+            }
+            for (const [level, dummyName] of Object.entries(mapping.dummies)) {
+                let dummyVal = (level === selected) ? 1 : 0;
+                const coef = modelData.dummy_coefs[dummyName] || 0;
+                const meanDummy = modelData.dummy_means[dummyName] || 0;
+                totalCatContrib += coef * (dummyVal - meanDummy);
+            }
+            catContribs[cat] = totalCatContrib;
+        }
+        const prob = 1 / (1 + Math.exp(-linear));
+        const features = [];
+        const contributions = [];
+        for (const v of modelData.cont_vars) {
+            const coef = modelData.cont_coefs[v] || 0;
+            const mean = modelData.cont_means[v] || 0;
+            const x = contVals[v];
+            const contrib = coef * (x - mean);
+            features.push(modelData.display_names[v] || v);
+            contributions.push(contrib);
+        }
+        for (const cat of modelData.cat_vars) {
+            features.push(modelData.display_names[cat] || cat);
+            contributions.push(catContribs[cat]);
+        }
+        return { linear, prob, features, contributions };
+    }
+
+    let chartInstance = null;
+    function updateUI() {
+        const { linear, prob, features, contributions } = computeContributions();
+        const probPercent = (prob * 100).toFixed(1);
+        document.querySelector('.prob-value').innerHTML = `${probPercent}%`;
+        const riskDiv = document.getElementById('risk-badge');
+        if (prob < 0.30) {
+            riskDiv.innerHTML = '✅ Low Risk (<30%) | Imaging Examinations + Detailed medical history';
+            riskDiv.className = 'risk-badge low-risk';
+        } else if (prob < 0.5348) {
+            riskDiv.innerHTML = '⚠️ Medium Risk (30%-53.48%) | Reduce the intensity and frequency of physical activities + Physical Examination & Imaging Examination + Exercise therapy';
+            riskDiv.className = 'risk-badge medium-risk';
+        } else {
+            riskDiv.innerHTML = '🔴 High Risk (≥53.48%) | NSAIDs & Targeted Injection Therapy + Standardized Exercise Therapy';
+            riskDiv.className = 'risk-badge high-risk';
+        }
+        const ctx = document.getElementById('shapChart').getContext('2d');
+        if (chartInstance) chartInstance.destroy();
+        const combined = features.map((f, idx) => ({ name: f, value: contributions[idx] }));
+        combined.sort((a,b) => Math.abs(b.value) - Math.abs(a.value));
+        const sortedFeatures = combined.map(c => c.name);
+        const sortedVals = combined.map(c => c.value);
+        const colors = sortedVals.map(v => v >= 0 ? '#d9534f' : '#5bc0de');
+        chartInstance = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels: sortedFeatures,
+                datasets: [{
+                    label: 'SHAP value (contribution)',
+                    data: sortedVals,
+                    backgroundColor: colors,
+                    borderRadius: 8,
+                }]
+            },
+            options: {
+                indexAxis: 'y',
+                responsive: true,
+                maintainAspectRatio: true,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: (ctx) => `Contribution: ${ctx.raw.toFixed(4)}`
+                        }
+                    }
+                },
+                scales: {
+                    x: { title: { display: true, text: 'SHAP value (positive → higher risk)' } }
+                }
+            }
+        });
+        document.getElementById('shap-details').innerHTML = `Linear predictor: ${linear.toFixed(4)} | Model intercept: ${modelData.intercept.toFixed(4)}`;
+    }
+
+    window.onload = () => {
+        buildForm();
+        document.getElementById('predict-btn').addEventListener('click', updateUI);
+        updateUI();
+    };
+</script>
+</body>
+</html>
